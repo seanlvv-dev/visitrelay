@@ -1,0 +1,27 @@
+[
+  {
+    "id": "visit",
+    "text": "I want to discuss a cough that started three days ago. I do not have a fever. I use an inhaler in the morning. I would like to ask if I should bring it to my appointment.",
+    "label": "Preparing for a routine appointment"
+  },
+  {
+    "id": "timing",
+    "text": "My shoulder has hurt for two weeks. It does not hurt when I am resting. I would like a routine appointment on Friday afternoon.",
+    "label": "Duration and a negation"
+  },
+  {
+    "id": "access",
+    "text": "I need an interpreter for my appointment. The morning bus arrives at nine. Please write down the next steps because I may forget them.",
+    "label": "Access and communication needs"
+  },
+  {
+    "id": "medicine",
+    "text": "I take metformin with breakfast. I am not sure of the strength. Please check the label with me before adding it to my notes.",
+    "label": "Medication name difficulty"
+  },
+  {
+    "id": "hearing",
+    "text": "I have trouble hearing phone calls. I prefer a written appointment summary. My sister can help me read it after the visit.",
+    "label": "Hearing and review needs"
+  }
+]

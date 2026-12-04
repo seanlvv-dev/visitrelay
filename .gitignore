@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+models/
+data/
+*.db*
+*.tar.gz
+web/source.zip
+artifacts/frames/
+artifacts/*.mp4
+artifacts/*.wav
+artifacts/frame-*.png
+artifacts/concat.txt

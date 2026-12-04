@@ -1,0 +1,66 @@
+{
+  "model": "vosk-model-small-en-us-0.15",
+  "synthesis": "Microsoft Zira Desktop; Windows built-in TTS; 16 kHz mono PCM WAV",
+  "split": "visit is UI development fixture; timing/access/medicine/hearing frozen before model evaluation, no model tuning",
+  "metric": "micro WER = sum Levenshtein word errors / total reference words; lowercase alphanumeric tokens",
+  "clips": [
+    {
+      "id": "timing",
+      "reference": "My shoulder has hurt for two weeks. It does not hurt when I am resting. I would like a routine appointment on Friday afternoon.",
+      "hypothesis": "my shoulder has hurt for two weeks it does not hurt when i am resting i would like a routine appointment on friday afternoon",
+      "reference_words": 24,
+      "word_errors": 0,
+      "wer": 0.0,
+      "seconds": 2.785,
+      "confidence_mean": 0.9628,
+      "negation_expected": [
+        "not"
+      ],
+      "negation_recognized": [
+        "not"
+      ]
+    },
+    {
+      "id": "access",
+      "reference": "I need an interpreter for my appointment. The morning bus arrives at nine. Please write down the next steps because I may forget them.",
+      "hypothesis": "i need an interpreter for my appointment the morning bus arrives at nine please write down the next steps because i may forget them",
+      "reference_words": 24,
+      "word_errors": 0,
+      "wer": 0.0,
+      "seconds": 2.389,
+      "confidence_mean": 1.0,
+      "negation_expected": [],
+      "negation_recognized": []
+    },
+    {
+      "id": "medicine",
+      "reference": "I take metformin with breakfast. I am not sure of the strength. Please check the label with me before adding it to my notes.",
+      "hypothesis": "i take metformin with breakfast i am not sure of the strength please check the label with me before adding it to my notes",
+      "reference_words": 24,
+      "word_errors": 0,
+      "wer": 0.0,
+      "seconds": 2.363,
+      "confidence_mean": 0.9926,
+      "negation_expected": [
+        "not"
+      ],
+      "negation_recognized": [
+        "not"
+      ]
+    },
+    {
+      "id": "hearing",
+      "reference": "I have trouble hearing phone calls. I prefer a written appointment summary. My sister can help me read it after the visit.",
+      "hypothesis": "i have trouble hearing phone calls i prefer written appointments summary my sister can help me read it after the visit",
+      "reference_words": 22,
+      "word_errors": 2,
+      "wer": 0.0909,
+      "seconds": 2.298,
+      "confidence_mean": 0.989,
+      "negation_expected": [],
+      "negation_recognized": []
+    }
+  ],
+  "aggregate_wer": 0.0213,
+  "limitations": "Four short synthetic recordings, one TTS voice, no real patients/accents/noise. Not clinical validation; confidence is not correctness. A typed reference is a non-AI oracle, not a practical speech recognition baseline."
+}
