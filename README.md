@@ -4,6 +4,8 @@ Source-linked appointment preparation: real Vosk transcription → reviewed exce
 
 Live: https://123.207.221.202/visitrelay/
 
+Demo video (2:14, edited capture of the actual deployed application): https://youtu.be/PPWvoWCh0M8
+
 This is a fictional workflow demonstration. It is not diagnosis, triage, a prescribing tool, or a verified medical record. No real clinic is contacted.
 
 ## Run
