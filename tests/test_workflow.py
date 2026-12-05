@@ -45,4 +45,36 @@ class Workflow(unittest.TestCase):
  def test_audio_and_wer_validation(self):
   with self.assertRaises(ValueError):s.validate_wav(b'not a wave')
   self.assertEqual(distance(tokens('I do not have fever'),tokens('I do have a fever')),2)
+ def test_sample_gallery_is_repeatable_isolated_and_uses_matching_audio(self):
+  state=self.call('/state');samples=[x for x in state['cases'] if x['demo']]
+  self.assertEqual(len(samples),8);self.assertEqual({x['status'] for x in samples},{'draft','patient_confirmed','needs_reply','ready','locked'})
+  self.assertEqual(self.call('/demo-records',{})['added'],0)
+  for item in samples:
+   detail=self.call('/cases/'+item['id'])
+   self.assertEqual([x['event'] for x in detail['audit']],['demo.loaded'])
+   self.assertFalse(any(x['role'] in ('patient','staff') for x in detail['audit']))
+   with s.db() as c:
+    raw=s.audio_bytes(c,s.case(c,item['id'],s.auth(c,self.patient)))
+    if detail['has_audio']:self.assertEqual(s.digest(raw),detail['audio_sha'])
+    else:self.assertIsNone(raw)
+   if item['status']=='locked':
+    release=detail['release'];self.assertIn('demo',release)
+    body={k:v for k,v in release.items() if k!='sha256'}
+    self.assertEqual(s.digest(s.encode(body)),release['sha256'])
+  other=self.call('/start',{})['session']
+  self.assertNotEqual({x['id'] for x in samples},{x['id'] for x in self.call('/state',token=other)['cases']})
+  with self.assertRaises(s.Problem):self.call('/cases/'+samples[0]['id'],token=other)
+ def test_sample_conversation_can_continue_and_keeps_provenance(self):
+  item=next(x for x in self.call('/state')['cases'] if x['demo'] and x['demo']['template_key']=='medicine-reply')
+  c=self.call('/cases/'+item['id']);q=c['questions'][0]
+  with self.assertRaises(s.Problem):self.call('/cases/'+c['id']+'/ready',{'version':c['version']},token=self.staff)
+  self.call('/cases/'+c['id']+'/answer/'+q['id'],{'version':c['version'],'text':'I will bring the label.'})
+  self.call('/cases/'+c['id']+'/ready',{'version':c['version']+1},token=self.staff)
+  release=self.call('/cases/'+c['id']+'/release',{'version':c['version']+2})
+  self.assertEqual(release['questions'][0]['answer'],'I will bring the label.')
+  self.assertEqual(release['demo']['template_key'],'medicine-reply')
+  for i in range(3):self.call('/cases',{'title':'Additional fictional note'})
+  self.assertEqual(len(self.call('/state')['cases']),12)
+  with self.assertRaises(s.Problem):self.call('/cases',{'title':'Over quota'})
+  self.assertEqual(self.call('/demo-records',{})['added'],0)
 if __name__=='__main__':unittest.main(verbosity=2)

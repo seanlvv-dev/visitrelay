@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from http.cookies import SimpleCookie
 from urllib.parse import urlparse
 from contextlib import contextmanager
+from demo_records import TEMPLATES, CATEGORIES as DEMO_CATEGORIES
 ROOT=Path(__file__).parent
 DB=Path(os.environ.get('VISIT_DB',str(ROOT/'data/visitrelay.db')));DB.parent.mkdir(parents=True,exist_ok=True)
 PREFIX=os.environ.get('VISIT_PREFIX','').rstrip('/')
@@ -30,6 +31,7 @@ def init():
   CREATE TABLE IF NOT EXISTS tickets(hash TEXT PRIMARY KEY,workspace TEXT,role TEXT,expires REAL);
   CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY,workspace TEXT,title TEXT,status TEXT,version INTEGER,created REAL,audio BLOB,audio_sha TEXT,words TEXT,segments TEXT,questions TEXT,release TEXT);
   CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,workspace TEXT,case_id TEXT,role TEXT,event TEXT,detail TEXT,created REAL);
+  CREATE TABLE IF NOT EXISTS demo_cases(case_id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE,workspace TEXT,template_key TEXT,scenario TEXT,sample TEXT,UNIQUE(workspace,template_key));
   ''')
 def auth(c,token):
  m=c.execute('SELECT * FROM sessions WHERE hash=? AND expires>?',(digest(token),time.time())).fetchone()
@@ -44,6 +46,58 @@ def case(c,id,m):
 def log(c,m,id,event,detail):
  c.execute('INSERT INTO audit(workspace,case_id,role,event,detail,created) VALUES(?,?,?,?,?,?)',(m['workspace'],id,m['role'],event,json.dumps(detail),time.time()))
 def encode(x):return json.dumps(x,ensure_ascii=False,separators=(',',':'))
+
+def demo_info(c,id):
+ row=c.execute('SELECT template_key,scenario,sample FROM demo_cases WHERE case_id=?',(id,)).fetchone()
+ if not row:return None
+ meta=dict(row)
+ template=next((t for t in TEMPLATES if t['key']==meta['template_key']),None)
+ if template:meta['scenario']=template['scenario']
+ return meta
+
+def audio_bytes(c,x):
+ if x['audio']:return x['audio']
+ meta=demo_info(c,x['id'])
+ if meta and meta['sample'] in ('timing','access','medicine','hearing'):
+  return (ROOT/'web/samples'/(meta['sample']+'.wav')).read_bytes()
+ return None
+
+def seed_demos(c,m):
+ # Caller owns BEGIN IMMEDIATE: adding fixtures is atomic and repeatable per workspace.
+ available=max(0,12-c.execute('SELECT COUNT(*) FROM cases WHERE workspace=?',(m['workspace'],)).fetchone()[0])
+ loaded={r[0] for r in c.execute('SELECT template_key FROM demo_cases WHERE workspace=?',(m['workspace'],))}
+ corpus={x['id']:x for x in json.loads((ROOT/'web/samples/recognized.json').read_text(encoding='utf-8'))['clips']}
+ added=0
+ for t in TEMPLATES:
+  if t['key'] in loaded or added>=available:continue
+  clip=corpus.get(t['sample']);now=time.time();id=uid();segments=json.loads(encode(clip['segments'])) if clip else []
+  audio_sha=clip['audio_sha256'] if clip else None
+  if clip and digest((ROOT/'web/samples'/(t['sample']+'.wav')).read_bytes())!=audio_sha:
+   raise ValueError('Sample recording changed; rebuild the sample recognition corpus.')
+  checked=t.get('checked',len(segments))
+  for i,s in enumerate(segments):
+   s['category']=DEMO_CATEGORIES[t['sample']][i];s['verified']=i<checked
+   if s['verified']:
+    s['note']='Illustrative checked state for this sample; not a real patient review.'
+    if t['sample']=='hearing' and s['id']=='2':
+     s['text']='i prefer a written appointment summary'
+     s['note']='Example correction against the synthetic recording: restored a; appointment is singular.'
+  qs=[dict(id=uid(),text=q,answer=a,asked=now) for q,a in t.get('questions',[])]
+  meta=dict(template_key=t['key'],scenario=t['scenario'],sample=t['sample'],
+            notice='Illustrative preloaded workflow snapshot; confirmations and replies are staged. No real patient or staff activity.')
+  release=None
+  if t['status']=='locked':
+   release=dict(title=t['title'],segments=segments,questions=qs,audio_sha256=audio_sha,created=now,demo=meta,
+                notice='Fictional sample handoff. Patient-prepared information, not diagnosis, triage, a prescription or a verified medical record.')
+   release['sha256']=digest(encode(release))
+  # Synthetic audio is shared by reference, not duplicated in every demo case.
+  c.execute('INSERT INTO cases VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+            (id,m['workspace'],t['title'],t['status'],1,now,None,audio_sha,
+             encode(clip['words'] if clip else []),encode(segments),encode(qs),encode(release) if release else None))
+  c.execute('INSERT INTO demo_cases VALUES(?,?,?,?,?)',(id,m['workspace'],t['key'],t['scenario'],t['sample']))
+  log(c,{**m,'role':'demo'},id,'demo.loaded',{'template':t['key'],'illustrative_starting_state':t['status'],'notice':meta['notice']})
+  added+=1
+ return added
 def groups(words):
  chunks=[];current=[]
  for w in words:
@@ -64,7 +118,9 @@ def validate_wav(raw):
 def public_case(c,x,m):
  d={k:v for k,v in x.items() if k not in ('audio','words')}
  for k in ('segments','questions','release'):d[k]=json.loads(d[k]) if d[k] else ([] if k!='release' else None)
- d['has_audio']=bool(x['audio']);d['audit']=[dict(a) for a in c.execute('SELECT role,event,detail,created FROM audit WHERE case_id=? ORDER BY id',(x['id'],))]
+ d['demo']=demo_info(c,x['id']);d['has_audio']=bool(x['audio'] or (d['demo'] and d['demo']['sample']))
+ d['recognition_source']='precomputed' if d['demo'] and d['demo']['sample'] and not x['audio'] else 'inference'
+ d['audit']=[dict(a) for a in c.execute('SELECT role,event,detail,created FROM audit WHERE case_id=? ORDER BY id',(x['id'],))]
  return d
 def versioned(c,id,m,b,allowed):
  c.execute('BEGIN IMMEDIATE');x=case(c,id,m)
@@ -77,7 +133,9 @@ def api(method,path,b,token):
    c.execute('BEGIN IMMEDIATE')
    if c.execute('SELECT COUNT(*) FROM workspaces').fetchone()[0]>=150:raise Problem(429,'Public demo workspace quota reached.')
    wid=uid();c.execute('INSERT INTO workspaces VALUES(?,?)',(wid,time.time()));s=secrets.token_urlsafe(32)
-   c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(digest(s),wid,'patient',time.time()+604800));return {'session':s},201
+   c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(digest(s),wid,'patient',time.time()+604800))
+   seed_demos(c,{'workspace':wid,'role':'demo'})
+   return {'session':s},201
   if method=='POST' and path=='/api/session':
    c.execute('BEGIN IMMEDIATE');t=c.execute('SELECT * FROM tickets WHERE hash=? AND expires>?',(digest(str(b.get('ticket',''))),time.time())).fetchone()
    if not t:raise Problem(401,'One-use session link is expired or already used.')
@@ -88,8 +146,14 @@ def api(method,path,b,token):
    if c.execute('SELECT COUNT(*) FROM audit WHERE workspace=?',(m['workspace'],)).fetchone()[0]>500:raise Problem(429,'Demo workspace write limit reached.')
    if sum(p.stat().st_size for p in (DB,Path(str(DB)+'-wal')) if p.exists())>250000000:raise Problem(429,'Public demo disk limit reached.')
   if method=='GET' and path=='/api/state':
-   rows=[{k:x[k] for k in ('id','title','status','version','created')} for x in c.execute('SELECT * FROM cases WHERE workspace=? ORDER BY created DESC,rowid DESC',(m['workspace'],))]
-   return {'role':m['role'],'workspace':m['workspace'],'cases':rows,'model':'Vosk small-en-us-0.15'},200
+   rows=[]
+   for x in c.execute('SELECT * FROM cases WHERE workspace=? ORDER BY created DESC,rowid DESC',(m['workspace'],)):
+    rows.append({**{k:x[k] for k in ('id','title','status','version','created')},'demo':demo_info(c,x['id'])})
+   loaded=c.execute('SELECT COUNT(*) FROM demo_cases WHERE workspace=?',(m['workspace'],)).fetchone()[0]
+   return {'role':m['role'],'workspace':m['workspace'],'cases':rows,'model':'Vosk small-en-us-0.15','demo_templates_available':len(TEMPLATES),'demo_templates_loaded':loaded},200
+  if method=='POST' and path=='/api/demo-records':
+   c.execute('BEGIN IMMEDIATE');added=seed_demos(c,m)
+   return {'added':added},201
   if method=='POST' and path=='/api/invite':
    # Both trusted members of a self-owned demo workspace may mint the paired role.
    target=b.get('role')
@@ -99,6 +163,7 @@ def api(method,path,b,token):
    t=secrets.token_urlsafe(32);c.execute('INSERT INTO tickets VALUES(?,?,?,?)',(digest(t),m['workspace'],target,time.time()+1800));return {'ticket':t},201
   if method=='POST' and path=='/api/cases':
    role(m,'patient')
+   c.execute('BEGIN IMMEDIATE')
    if c.execute('SELECT COUNT(*) FROM cases WHERE workspace=?',(m['workspace'],)).fetchone()[0]>=12:raise Problem(429,'Twelve cases per demonstration workspace.')
    id=uid();title=str(b.get('title','Routine appointment prep')).strip()[:100] or 'Routine appointment prep'
    c.execute('INSERT INTO cases VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(id,m['workspace'],title,'draft',1,time.time(),None,None,'[]','[]','[]',None));log(c,m,id,'case.created',{'title':title});return {'id':id},201
@@ -166,6 +231,8 @@ def api(method,path,b,token):
    role(m,'patient');x=versioned(c,id,m,b,('ready',))
    payload={'title':x['title'],'segments':json.loads(x['segments']),'questions':json.loads(x['questions']),'audio_sha256':x['audio_sha'],'created':time.time(),
             'notice':'Patient-prepared information, not diagnosis, triage, a prescription or a verified medical record.'}
+   meta=demo_info(c,id)
+   if meta:payload['demo']={**meta,'notice':'This record began as an illustrative sample; initial confirmations and replies were staged.'}
    payload['sha256']=digest(encode(payload));c.execute("UPDATE cases SET status='locked',release=?,version=version+1 WHERE id=?",(encode(payload),id));log(c,m,id,'handoff.released',{'sha256':payload['sha256']});return payload,201
   raise Problem(404,'Action not found.')
 
@@ -181,9 +248,9 @@ class Handler(BaseHTTPRequestHandler):
    if PREFIX and path.startswith(PREFIX):path=path[len(PREFIX):] or '/'
    cookies=SimpleCookie(self.headers.get('Cookie',''));token=cookies['visit_session'].value if 'visit_session' in cookies else ''
    if path.startswith('/api/cases/') and path.endswith('/audio') and self.command=='GET':
-    with db() as c:m=auth(c,token);x=case(c,path.split('/')[3],m)
-    if not x['audio']:raise Problem(404,'No recording saved.')
-    return self.send_raw(200,x['audio'],'audio/wav')
+    with db() as c:m=auth(c,token);x=case(c,path.split('/')[3],m);raw=audio_bytes(c,x)
+    if not raw:raise Problem(404,'No recording saved.')
+    return self.send_raw(200,raw,'audio/wav')
    if path.startswith('/api/'):
     n=int(self.headers.get('Content-Length',0))
     if n>100000:raise Problem(413,'Request too large.')
