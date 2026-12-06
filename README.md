@@ -53,6 +53,8 @@ Inference is serialized, times out after 55 seconds, and runs in a child process
 
 `evaluate.py` computes lowercase-alphanumeric word Levenshtein error rate. The UI development clip `visit` is excluded. Four scripts/recordings (timing, access, medicine, hearing) were frozen before model evaluation, without model tuning. Each is Microsoft Zira Desktop synthetic English speech, generated locally using Windows System.Speech; no patient voice. Micro WER is 2 errors / 94 reference words = 2.13%. All outputs and elapsed times are in web/evaluation.json. In the hearing clip Vosk omits "a" and changes "appointment" to "appointments", despite mean confidence 0.989. This demonstrates that high confidence can still contain mistakes.
 
+Measured recognition time was 2.298–2.785 seconds per synthetic note (mean 2.459 seconds, calculated from the four recorded elapsed times). Inference runs in a local Vosk process with zero billed external speech-API requests, so external inference API cost is US$0 per note. This excludes hosting, electricity, development and human review; it is not total care cost or evidence of clinical time savings.
+
 This tiny, single-TTS-voice set does not establish clinical accuracy, generalization to real accents/noise, or patient benefit. No real patients or clinicians were tested. A typed reference is an oracle comparison, not a practical alternative recognizer. An additional month would recruit consenting users with diverse speech, establish clinically material-error annotations, test noisy/accented speech and improve accessibility under professional supervision.
 
 ## Who benefits, and who could be harmed
